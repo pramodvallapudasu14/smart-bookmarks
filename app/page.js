@@ -3,137 +3,182 @@ import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase";
 
 export default function Home() {
-  const supabase = createClient();
   const [bookmarks, setBookmarks] = useState([]);
   const [url, setUrl] = useState("");
   const [title, setTitle] = useState("");
   const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState(null);
+
+  const supabase = createClient();
 
   useEffect(() => {
-    const fetchAndSubscribe = async () => {
-      // 1. Get initial bookmarks
-      const { data } = await supabase
-        .from("bookmarks")
-        .select("*")
-        .order("created_at", { ascending: false });
-      
-      setBookmarks(data || []);
-      setLoading(false);
+    const initApp = async () => {
+      // 1. Check for active session
+      const { data: { session } } = await supabase.auth.getSession();
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
 
-      // 2. Realtime Subscription (Requirement #4)
-      const channel = supabase
-        .channel('bookmark-changes')
-        .on('postgres_changes', 
-          { event: '*', schema: 'public', table: 'bookmarks' }, 
-          (payload) => {
-            if (payload.eventType === 'INSERT') {
-              setBookmarks((prev) => [payload.new, ...prev]);
-            } else if (payload.eventType === 'DELETE') {
-              setBookmarks((prev) => prev.filter(b => b.id !== payload.old.id));
+      if (currentUser) {
+        await fetchBookmarks();
+        
+        // 2. REQUIREMENT #4: Real-time Listener
+        // Listens for database changes and updates UI without refresh
+        const channel = supabase
+          .channel('realtime-bookmarks')
+          .on('postgres_changes', 
+            { event: '*', schema: 'public', table: 'bookmarks' }, 
+            (payload) => {
+              if (payload.eventType === 'INSERT') {
+                setBookmarks((prev) => [payload.new, ...prev]);
+              } else if (payload.eventType === 'DELETE') {
+                setBookmarks((prev) => prev.filter(b => b.id !== payload.old.id));
+              }
             }
-          }
-        )
-        .subscribe();
+          )
+          .subscribe();
 
-      return () => {
-        supabase.removeChannel(channel);
-      };
+        return () => supabase.removeChannel(channel);
+      } else {
+        setLoading(false);
+      }
     };
 
-    fetchAndSubscribe();
-  }, [supabase]);
+    initApp();
+    
+    // Listen for auth state changes (Login/Logout)
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+      if (session?.user) fetchBookmarks();
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const fetchBookmarks = async () => {
+    const { data } = await supabase
+      .from("bookmarks")
+      .select("*")
+      .order("created_at", { ascending: false });
+    setBookmarks(data || []);
+    setLoading(false);
+  };
+
+  const handleLogin = async () => {
+    await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: `${window.location.origin}/auth/callback` }
+    });
+  };
+
+  const handleSignOut = async () => {
+    await supabase.auth.signOut();
+    setBookmarks([]);
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const { data: { user } } = await supabase.auth.getUser();
-    
-    if (!user) {
-      alert("Please login with Google first!");
-      return;
-    }
+    if (!user) return alert("Login required!");
 
     const { error } = await supabase.from("bookmarks").insert([
       { title, url, user_id: user.id }
     ]);
 
-    if (error) console.error(error);
-    setTitle("");
-    setUrl("");
+    if (!error) {
+      setTitle("");
+      setUrl("");
+    }
   };
 
   const deleteBookmark = async (id) => {
     await supabase.from("bookmarks").delete().eq("id", id);
   };
 
-  const handleLogin = () => {
-    supabase.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${window.location.origin}/auth/callback` }
-    });
-  };
-
   return (
-    <main className="min-h-screen bg-gray-50 p-4 md:p-12">
+    <main className="min-h-screen bg-gray-50 p-6 md:p-12 text-black font-sans">
       <div className="max-w-2xl mx-auto">
+        
+        {/* REQUIREMENT #1: Auth Header */}
         <header className="flex justify-between items-center mb-10">
           <h1 className="text-3xl font-extrabold text-blue-600 tracking-tight">Smart Bookmarks</h1>
-          <button 
-            onClick={handleLogin}
-            className="bg-white border border-gray-300 px-4 py-2 rounded-full text-sm font-medium hover:bg-gray-50 shadow-sm transition"
-          >
-            Login with Google
-          </button>
+          
+          {!user ? (
+            <button 
+              onClick={handleLogin}
+              className="bg-blue-600 text-white px-6 py-2 rounded-full font-bold hover:bg-blue-700 transition shadow-lg"
+            >
+              Login with Google
+            </button>
+          ) : (
+            <div className="flex items-center gap-4">
+              <span className="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-full uppercase">
+                Active
+              </span>
+              <button 
+                onClick={handleSignOut}
+                className="text-sm text-gray-500 hover:text-red-500 transition"
+              >
+                Sign Out
+              </button>
+            </div>
+          )}
         </header>
 
-        {/* Form Section */}
-        <section className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 mb-8">
-          <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-            <input 
-              className="p-3 border rounded-xl outline-blue-500"
-              placeholder="Website Name (e.g. GitHub)" 
-              value={title} 
-              onChange={e => setTitle(e.target.value)} 
-              required 
-            />
-            <input 
-              className="p-3 border rounded-xl outline-blue-500"
-              placeholder="URL (https://...)" 
-              value={url} 
-              onChange={e => setUrl(e.target.value)} 
-              required 
-            />
-            <button className="bg-blue-600 text-white p-3 rounded-xl font-bold hover:bg-blue-700 transition">
-              Add Bookmark
-            </button>
-          </form>
-        </section>
-
-        {/* List Section */}
-        <div className="space-y-3">
-          {loading ? (
-            <p className="text-center text-gray-500">Loading your bookmarks...</p>
-          ) : (
-            bookmarks.map(b => (
-              <div key={b.id} className="flex justify-between items-center p-4 bg-white border border-gray-100 rounded-xl hover:shadow-md transition group">
-                <div className="overflow-hidden">
-                  <p className="font-bold text-gray-800">{b.title}</p>
-                  <a href={b.url} target="_blank" rel="noreferrer" className="text-sm text-blue-500 hover:underline truncate block">
-                    {b.url}
-                  </a>
-                </div>
-                <button 
-                  onClick={() => deleteBookmark(b.id)} 
-                  className="text-gray-400 hover:text-red-500 p-2 transition"
-                >
-                  Delete
+        {/* REQUIREMENT #2: Add Bookmark Form */}
+        {user ? (
+          <>
+            <section className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 mb-8">
+              <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                <input 
+                  className="border border-gray-200 p-3 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition" 
+                  placeholder="Website Title" 
+                  value={title} 
+                  onChange={e => setTitle(e.target.value)} 
+                  required
+                />
+                <input 
+                  className="border border-gray-200 p-3 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none transition" 
+                  placeholder="URL (https://...)" 
+                  value={url} 
+                  onChange={e => setUrl(e.target.value)} 
+                  required
+                />
+                <button className="bg-blue-600 text-white p-3 rounded-xl font-bold hover:bg-blue-700 transition">
+                  Add Bookmark
                 </button>
-              </div>
-            ))
-          )}
-          {!loading && bookmarks.length === 0 && (
-            <div className="text-center py-10 text-gray-400">No bookmarks found. Add your first one above!</div>
-          )}
-        </div>
+              </form>
+            </section>
+
+            {/* REQUIREMENT #3 & #5: Bookmark List & Delete */}
+            <div className="grid gap-3">
+              {loading ? (
+                <p className="text-center text-gray-400">Syncing bookmarks...</p>
+              ) : bookmarks.length > 0 ? (
+                bookmarks.map(b => (
+                  <div key={b.id} className="flex justify-between items-center p-5 bg-white border border-gray-100 rounded-2xl hover:shadow-md transition group">
+                    <div className="truncate pr-4">
+                      <p className="font-bold text-gray-800 text-lg">{b.title}</p>
+                      <a href={b.url} target="_blank" rel="noreferrer" className="text-blue-500 text-sm hover:underline truncate block">
+                        {b.url}
+                      </a>
+                    </div>
+                    <button 
+                      onClick={() => deleteBookmark(b.id)} 
+                      className="text-gray-300 hover:text-red-500 p-2 transition-colors font-medium"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                ))
+              ) : (
+                <p className="text-center text-gray-400 py-10">No bookmarks yet. Add your first one!</p>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="text-center py-20 bg-white rounded-3xl border border-dashed border-gray-300">
+            <p className="text-gray-500">Please login to access your private vault.</p>
+          </div>
+        )}
       </div>
     </main>
   );
