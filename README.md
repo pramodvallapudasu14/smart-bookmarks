@@ -1,36 +1,38 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+# Smart Bookmark App
 
-## Getting Started
+A real-time, private bookmark manager built for the technical assessment.
 
-First, run the development server:
+## 🚀 Live Demo
+**Live URL:** [Paste your Vercel URL here]
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+## 🛠 Tech Stack
+- **Framework:** Next.js 14 (App Router)
+- **Database & Auth:** Supabase
+- **Styling:** Tailwind CSS
+- **Deployment:** Vercel
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## ✨ Key Features & Requirements
+- **Google OAuth Only:** Secure login via Google (Requirement #1).
+- **Private Bookmarks:** Uses Supabase Row Level Security (RLS) to ensure users only see their own data (Requirement #3).
+- **Real-time Updates:** PostgreSQL CDC (Change Data Capture) allows multiple tabs to sync instantly without refreshing (Requirement #4).
+- **Full CRUD:** Users can add and delete their own bookmarks (Requirement #2 & #5).
 
-You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
+## 🧠 Challenges & Solutions
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+### 1. Real-time Synchronization
+**Problem:** Getting changes to reflect in other open tabs instantly.
+**Solution:** I utilized Supabase's Realtime JS library to subscribe to the `INSERT` and `DELETE` events on the `bookmarks` table. I also had to enable the replication settings in the Supabase dashboard to allow these broadcasts.
 
-## Learn More
+### 2. Securing User Data
+**Problem:** Ensuring User A cannot access User B's bookmarks via API calls.
+**Solution:** I implemented **Row Level Security (RLS)**. By creating a policy `(auth.uid() = user_id)`, the database itself rejects any request for data that doesn't belong to the logged-in user, satisfying the privacy requirement.
 
-To learn more about Next.js, take a look at the following resources:
+### 3. Auth Callback Handling
+**Problem:** Handling the transition from Google's servers back to the application.
+**Solution:** I created a server-side route at `/auth/callback` to exchange the temporary auth code for a persistent session cookie using `@supabase/ssr`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## 🛠 Installation & Local Setup
+1. Clone the repository.
+2. Install dependencies: `npm install`
+3. Create a `.env.local` file with your `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+4. Run the development server: `npm run dev`
